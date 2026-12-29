@@ -31,6 +31,7 @@ a{color:inherit}
 #legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 #pick{min-height:1.4em;margin:8px 0 0;font-weight:600}
 .note{font-size:13px;color:var(--ink2);margin:8px 0 0}
+#warn{margin:0 0 8px;padding:8px 10px;border:2px solid var(--a);border-radius:8px;font-size:14px}
 #kind{font-size:13px;margin:0 0 8px}
 details{font-size:14px;margin-top:8px}
 summary{min-height:32px;cursor:pointer}
@@ -47,7 +48,6 @@ summary{min-height:32px;cursor:pointer}
 <label>Мой стек, фишек<input id="chips" inputmode="numeric" value="80000"></label>
 </div>
 <div id="bbs" role="status"></div>
-<button id="go">Открыть подходящий чарт</button>
 </section>
 
 <section>
@@ -64,6 +64,7 @@ summary{min-height:32px;cursor:pointer}
 <label id="p1l"><span></span><select id="p1"></select></label>
 <label id="p2l" class="wide">Моя позиция<select id="p2"></select></label>
 </div>
+<p id="warn" role="status" hidden></p>
 <p id="kind"></p>
 <div id="grid" role="group" aria-label="Сетка стартовых рук"></div>
 <div id="legend"></div>
@@ -107,6 +108,7 @@ function sync() {
   draw();
 }
 function draw() {
+  warn();
   const s = $("sit").value, p = D[s][$("stack").value][$("p1").value];
   const str = typeof p === "string" ? p : p[$("p2").value], n = {}, lists = {};
   $("kind").textContent = s === "push" || s === "call"
@@ -135,11 +137,35 @@ function draw() {
   }));
   if (picked >= 0) $("pick").textContent = D.hands[picked] + ": " + title(str[picked]).toLowerCase();
 }
-function stackBB() {
+function mine() { // мой стек в BB и чарт, который к нему подходит
   const [sb, bb] = BLINDS[$("lvl").value], x = Number($("chips").value.replace(/\D/g, "")) / bb;
-  $("bbs").textContent = x ? `${fmt(Math.round(x * 10) / 10)} BB` : "Введите стек";
-  $("go").disabled = !x;
-  return { x, third: sb * 3 === bb };
+  return { x, third: sb * 3 === bb, fit: x ? nearest(x <= 17 ? "push" : "open", x) : "" };
+}
+const nearest = (s, x) => Object.keys(D[s]).reduce((a, b) => (Math.abs(b - x) < Math.abs(a - x) ? b : a));
+const bbText = (x) => fmt(Math.round(x * 10) / 10) + " BB";
+function auto(e) {
+  const { x, third } = mine();
+  $("bbs").textContent = x ? bbText(x) : "Введите стек";
+  if (x && e?.target !== $("sit")) { // сменили стек: открытие и пуш/фолд переключаются сами, выбранную вручную ситуацию не трогаем
+    if (x <= 17 && $("sit").value === "open") $("sit").value = "push";
+    else if (x > 17 && $("sit").value === "push") $("sit").value = "open";
+  }
+  sync();
+  if (!x) return;
+  $("stack").value = nearest($("sit").value, x);
+  sync();
+  if (/^(push|call)$/.test($("sit").value) && $("p1").value.startsWith("SB")) { $("p1").value = third ? "SB ⅓" : "SB"; sync(); }
+}
+function warn() {
+  const { x, fit } = mine(), s = $("sit").value, chart = $("stack").value;
+  let t = "";
+  if (x && chart !== fit) {
+    t = `У вас ${bbText(x)}, а чарт на ${chart} BB. `;
+    if (+chart < +fit) t += `Он верен, только если у соперника около ${chart} BB.` + (D[s][fit] ? ` Иначе берите чарт на ${fit} BB.` : "");
+    else t += D[s][fit] ? `Берите чарт на ${fit} BB.` : "Для такого короткого стека в этой ситуации чарта нет.";
+  }
+  $("warn").textContent = t;
+  $("warn").hidden = !t;
 }
 D.hands.forEach((h, i) => {
   const b = document.createElement("button");
@@ -148,21 +174,10 @@ D.hands.forEach((h, i) => {
   $("grid").append(b);
 });
 BLINDS.forEach(([s, b], i) => $("lvl").add(new Option(`${i + 1}: ${fmt(s)} / ${fmt(b)}`, i)));
-$("lvl").onchange = $("chips").oninput = stackBB;
-$("go").onclick = () => {
-  const { x, third } = stackBB(), s = x <= 17 ? "push" : "open";
-  $("sit").value = s;
-  sync();
-  $("stack").value = Object.keys(D[s]).reduce((a, b) => (Math.abs(b - x) < Math.abs(a - x) ? b : a));
-  sync();
-  if (s === "push" && $("p1").value.startsWith("SB")) $("p1").value = third ? "SB ⅓" : "SB";
-  draw();
-  $("sit").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
-};
-for (const id of ["sit", "stack", "p1"]) $(id).onchange = sync;
+$("lvl").onchange = $("chips").oninput = $("sit").onchange = auto;
+for (const id of ["stack", "p1"]) $(id).onchange = sync;
 $("p2").onchange = draw;
-stackBB();
-sync();
+auto();
 </script>
 </body>
 </html>
